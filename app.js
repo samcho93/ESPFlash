@@ -700,7 +700,7 @@ function init() {
     e.target.value = "";
   };
 
-  const drop = $("drop");
+  const drop = $("sec-fw");
   ["dragenter", "dragover"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) drop.classList.remove("over"); }));
   document.addEventListener("drop", async (e) => {
