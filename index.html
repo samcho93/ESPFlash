@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESPFlash — KOREM P4/S3 웹 플래셔</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">⚡</span>
+    <div>
+      <h1>ESPFlash</h1>
+      <p>KOREM 커피머신 P4 · S3 펌웨어 웹 업로더 — 컴파일러 없이 .bin 업로드</p>
+    </div>
+  </div>
+  <div id="conn-badge" class="badge off">연결 안 됨</div>
+</header>
+
+<div id="no-serial" class="warn hidden">
+  이 브라우저는 Web Serial 을 지원하지 않습니다. <b>Chrome / Edge (데스크톱)</b> 에서
+  <code>https://</code> 또는 <code>http://localhost</code> 로 열어 주세요.
+</div>
+
+<main class="grid">
+  <!-- ── 1. 대상 + 시리얼 ─────────────────────────────── -->
+  <section class="card" id="sec-conn">
+    <h2><span class="step">1</span>대상 보드 · 시리얼 포트</h2>
+    <div class="targets" id="targets">
+      <label class="target">
+        <input type="radio" name="target" value="p4" checked>
+        <div>
+          <b>P4 — 메인 제어기 (4.3")</b>
+          <small>ESP32-P4 · 32MB · COM3 (CH343) · 부트로더 0x2000</small>
+        </div>
+      </label>
+      <label class="target">
+        <input type="radio" name="target" value="s3">
+        <div>
+          <b>S3 — 그룹 위성 HMI (3.5")</b>
+          <small>ESP32-S3 · 16MB · 네이티브 USB · 부트로더 0x0</small>
+        </div>
+      </label>
+    </div>
+
+    <div class="row">
+      <label>통신 속도
+        <select id="baud">
+          <option>115200</option>
+          <option>230400</option>
+          <option>460800</option>
+          <option selected>921600</option>
+          <option>1500000</option>
+          <option>2000000</option>
+        </select>
+      </label>
+      <label class="chk"><input type="checkbox" id="strict-chip" checked> 칩 불일치 시 차단</label>
+    </div>
+
+    <div class="row btns">
+      <button id="btn-port" class="primary">포트 선택 · 연결</button>
+      <button id="btn-disconnect" disabled>리셋 후 해제</button>
+    </div>
+
+    <dl class="chipinfo" id="chipinfo">
+      <dt>포트</dt><dd id="ci-port">—</dd>
+      <dt>칩</dt><dd id="ci-chip">—</dd>
+      <dt>기능</dt><dd id="ci-feat">—</dd>
+      <dt>MAC</dt><dd id="ci-mac">—</dd>
+      <dt>플래시</dt><dd id="ci-flash">—</dd>
+    </dl>
+  </section>
+
+  <!-- ── 2. 펌웨어 읽기 ───────────────────────────────── -->
+  <section class="card" id="sec-fw">
+    <h2><span class="step">2</span>펌웨어 읽기</h2>
+    <div class="row btns">
+      <button id="btn-folder" title="idf.py build 결과 build/ 폴더 — flash_args 로 주소 자동 설정">build 폴더 열기</button>
+      <button id="btn-files" title=".bin 파일 개별 추가 (파일명으로 주소 추정)">.bin 파일 추가</button>
+      <button id="btn-clear" class="ghost">목록 비우기</button>
+      <input type="file" id="in-folder" webkitdirectory directory multiple hidden>
+      <input type="file" id="in-files" accept=".bin" multiple hidden>
+    </div>
+    <div id="drop" class="drop">여기에 .bin 파일 또는 build 폴더를 끌어다 놓으세요</div>
+    <p class="hint" id="fw-hint">build 폴더를 열면 <code>flash_args</code> 를 읽어 부트로더·파티션·앱 주소를 자동으로 채웁니다.</p>
+
+    <table class="files">
+      <thead>
+        <tr><th></th><th>파일</th><th>주소</th><th>크기</th><th>검사</th><th></th></tr>
+      </thead>
+      <tbody id="file-rows">
+        <tr class="empty"><td colspan="6">펌웨어가 없습니다</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ── 3. 업로드 ────────────────────────────────────── -->
+  <section class="card" id="sec-flash">
+    <h2><span class="step">3</span>업로드</h2>
+    <div class="row opts">
+      <label class="chk"><input type="checkbox" id="opt-erase"> 전체 지우기 (Erase all)</label>
+      <label class="chk"><input type="checkbox" id="opt-compress" checked> 압축 전송</label>
+      <label class="chk"><input type="checkbox" id="opt-verify" checked> MD5 검증</label>
+      <label class="chk"><input type="checkbox" id="opt-readback"> 업로드 후 메모리 덤프(리드백 비교)</label>
+      <label class="chk"><input type="checkbox" id="opt-reset" checked> 완료 후 리셋·해제</label>
+    </div>
+    <div class="row">
+      <label>Flash mode
+        <select id="opt-mode"><option>keep</option><option>dio</option><option>qio</option><option>dout</option><option>qout</option></select>
+      </label>
+      <label>Flash freq
+        <select id="opt-freq"><option>keep</option><option>80m</option><option>40m</option><option>26m</option><option>20m</option></select>
+      </label>
+      <label>Flash size
+        <select id="opt-size"><option>keep</option><option>detect</option><option>4MB</option><option>8MB</option><option>16MB</option><option>32MB</option></select>
+      </label>
+    </div>
+    <div class="row btns">
+      <button id="btn-flash" class="primary big" disabled>업로드 시작</button>
+      <button id="btn-erase" class="danger" disabled>플래시 전체 지우기</button>
+    </div>
+
+    <div class="progress-box">
+      <div class="pline">
+        <span id="p-stage">대기</span>
+        <span id="p-stat"></span>
+      </div>
+      <div class="bar"><div id="p-file" class="fill"></div></div>
+      <div class="pline small">
+        <span>전체</span><span id="p-total-txt">0%</span>
+      </div>
+      <div class="bar thin"><div id="p-total" class="fill alt"></div></div>
+      <ol class="steps" id="p-steps"></ol>
+    </div>
+  </section>
+
+  <!-- ── 4. 메모리 덤프 ───────────────────────────────── -->
+  <section class="card wide" id="sec-dump">
+    <h2><span class="step">4</span>메모리 덤프</h2>
+    <div class="row">
+      <label>프리셋
+        <select id="dump-preset">
+          <option value="">직접 입력</option>
+        </select>
+      </label>
+      <label>시작 주소 <input id="dump-addr" value="0x8000" spellcheck="false"></label>
+      <label>크기 <input id="dump-size" value="0xC00" spellcheck="false"></label>
+      <button id="btn-dump" class="primary" disabled>장치에서 읽기</button>
+      <button id="btn-ptable" disabled title="0x8000 파티션 테이블을 읽어 프리셋을 채움">파티션 테이블 읽기</button>
+    </div>
+    <div class="row">
+      <span class="hint" id="dump-info">덤프 없음 — 장치에서 읽거나, 펌웨어 목록의 👁 로 파일 내용을 볼 수 있습니다.</span>
+      <span class="spacer"></span>
+      <label>이동 <input id="hex-goto" placeholder="0x…" spellcheck="false" size="10"></label>
+      <button id="hex-prev" class="ghost">◀</button>
+      <span id="hex-page" class="mono">-</span>
+      <button id="hex-next" class="ghost">▶</button>
+      <button id="btn-dump-save" disabled>.bin 저장</button>
+    </div>
+    <div id="ptable" class="ptable hidden"></div>
+    <pre id="hex" class="hex"></pre>
+  </section>
+
+  <!-- ── 로그 ─────────────────────────────────────────── -->
+  <section class="card wide" id="sec-log">
+    <h2>로그 <button id="btn-log-clear" class="ghost small">지우기</button></h2>
+    <pre id="log" class="log"></pre>
+  </section>
+</main>
+
+<footer>
+  esptool-js 0.7.0 (Apache-2.0) · Web Serial · 데이터는 브라우저 밖으로 나가지 않습니다
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
