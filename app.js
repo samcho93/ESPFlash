@@ -108,7 +108,7 @@ function setBusy(b) {
 function refreshButtons() {
   const c = !!S.loader, b = S.busy;
   $("btn-port").disabled = b || c;
-  $("btn-disconnect").disabled = b || !c;
+  $("btn-disconnect").disabled = b || !("serial" in navigator);
   $("btn-flash").disabled = b || !S.files.some((f) => f.enabled);
   $("btn-erase").disabled = b || !c;
   $("btn-dump").disabled = b || !c;
@@ -174,17 +174,51 @@ async function dropConnection() {
   S.transport = null; S.loader = null; S.chip = ""; S.flashBytes = 0;
   $("ci-chip").className = "";
 }
-async function resetAndDisconnect() {
-  if (!S.loader) return;
+// ── 하드 리셋 (EN/RST 핀) ────────────────────────────────────────────────
+// esptool-js 0.7.0 의 HardReset 은 RTS 를 내리기만 하고 올리지 않아(라이브러리 버그) EN 이 LOW 로
+// 떨어지지 않는다 → 리셋이 안 됨. Python esptool 과 같은 순서로 직접 펄스를 만든다.
+//   DTR=0(IO0 HIGH = 정상 부팅) 유지한 채 RTS=1 → EN LOW → 대기 → RTS=0 → EN HIGH → 부팅
+// CH343 보드는 자동 리셋 회로(DTR/RTS→IO0/EN), S3 네이티브 USB(USB-Serial-JTAG)는 칩 내부에서
+// 같은 DTR/RTS 신호를 리셋으로 해석한다.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isEspUsb = (port) => port?.getInfo().usbVendorId === 0x303a;
+async function pulseReset(port) {
+  const sig = (o) => port.setSignals(o);
+  await sig({ dataTerminalReady: false, requestToSend: false });
+  await sleep(20);
+  await sig({ dataTerminalReady: false, requestToSend: true });   // EN → LOW
+  await sleep(isEspUsb(port) ? 200 : 120);
+  await sig({ dataTerminalReady: false, requestToSend: false });  // EN → HIGH, IO0 HIGH → 앱 부팅
+  await sleep(50);
+}
+function clearChipInfo() {
+  ["ci-chip", "ci-feat", "ci-mac", "ci-flash"].forEach((id) => ($(id).textContent = "—"));
+}
+// 연결 중이면 스텁 세션을 끝내고 리셋, 아니면 포트를 잠깐 열어 리셋만 한다.
+async function resetBoard() {
+  if (S.busy) return;
   setBusy(true);
   try {
-    await S.loader.after("hard_reset");
-    log("하드 리셋 — 새 펌웨어로 부팅합니다.", "o");
-  } catch (e) { log("리셋 실패: " + (e?.message || e), "w"); }
-  await dropConnection();
-  S.port = null;  // S3 네이티브 USB 는 리셋 후 재열거되므로 다음엔 포트를 다시 고른다
-  ["ci-chip", "ci-feat", "ci-mac", "ci-flash"].forEach((id) => ($(id).textContent = "—"));
-  setBusy(false);
+    if (S.loader) {
+      await pulseReset(S.port);
+      await dropConnection();
+    } else {
+      if (!S.port) S.port = await navigator.serial.requestPort();
+      await S.port.open({ baudRate: 115200 });
+      try { await pulseReset(S.port); } finally { await S.port.close().catch(() => {}); }
+    }
+    log("RST: 하드 리셋 — 펌웨어로 부팅합니다.", "o");
+    P.stage("리셋 완료", "EN(RST) 핀 펄스");
+  } catch (e) {
+    if (e?.name === "NotFoundError") log("포트 선택 취소", "w");
+    else log("리셋 실패: " + (e?.message || e) + " — 보드의 RESET 버튼을 눌러 주세요.", "e");
+  } finally {
+    // S3 네이티브 USB 는 리셋하면 USB 가 재열거되어 포트 객체가 무효가 된다 → 다음엔 다시 선택.
+    // CH343(P4) 는 USB-UART 칩이 그대로라 같은 포트를 계속 쓴다.
+    if (isEspUsb(S.port)) S.port = null;
+    clearChipInfo();
+    setBusy(false);
+  }
 }
 
 // ── 펌웨어 이미지 분석 ───────────────────────────────────────────────────
@@ -465,7 +499,11 @@ async function flash() {
     }
     if (opt.reset) {
       P.step(si, "run");
-      await resetAndDisconnect();
+      await pulseReset(S.port);
+      await dropConnection();
+      if (isEspUsb(S.port)) S.port = null;
+      clearChipInfo();
+      log("RST: 하드 리셋 — 새 펌웨어로 부팅합니다.", "o");
       P.step(si++, "ok");
     }
     P.finish(true);
@@ -667,7 +705,7 @@ function init() {
     $("btn-port").disabled = true;
   }
   $("btn-port").onclick = connect;
-  $("btn-disconnect").onclick = resetAndDisconnect;
+  $("btn-disconnect").onclick = resetBoard;
   $("btn-flash").onclick = flash;
   $("btn-erase").onclick = eraseAll;
   $("btn-dump").onclick = dumpFromDevice;

@@ -34,5 +34,6 @@ GitHub Pages(저장소 Settings → Pages → `main` / root)로 게시하면 설
 
 ## 참고
 - 연결 실패 시: BOOT 버튼을 누른 채 RESET 후 다시 연결.
-- S3 네이티브 USB 는 리셋 후 포트가 재열거되므로 다음 작업 때 포트를 다시 선택한다.
+- 업로드 후 리셋·**RST 리셋** 버튼: RTS 로 EN(RST) 핀을 직접 펄스(DTR=0 유지 → 정상 부팅). esptool-js 0.7.0 의 `after("hard_reset")` 는 RTS 를 올리지 않는 버그가 있어 사용하지 않는다. 연결 없이도 RST 버튼으로 리셋 가능.
+- S3 네이티브 USB 는 리셋 후 포트가 재열거되므로 다음 작업 때 포트를 다시 선택한다(P4 CH343 는 같은 포트 유지).
 - esptool-js 라이선스: `vendor/esptool-js.LICENSE` (Apache-2.0).
