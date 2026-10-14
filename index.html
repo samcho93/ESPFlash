@@ -6,7 +6,7 @@
 <title>ESPFlash — KOREM P4/S3 웹 플래셔</title>
 <link rel="stylesheet" href="app.css">
 </head>
-<body>
+<body data-mode="usb">
 <header class="top">
   <div class="brand">
     <span class="logo">⚡</span>
@@ -15,6 +15,10 @@
       <p>KOREM 커피머신 P4 · S3 펌웨어 웹 업로더 — 컴파일러 없이 .bin 업로드 · esptool-js 0.7.0</p>
     </div>
   </div>
+  <nav class="modes" role="tablist">
+    <button class="mode on" data-mode="usb" role="tab">USB 시리얼 <small>P4 · S3</small></button>
+    <button class="mode" data-mode="wifi" role="tab">WiFi 업로드 <small>P4</small></button>
+  </nav>
   <div id="conn-badge" class="badge off">연결 안 됨</div>
 </header>
 
@@ -26,7 +30,7 @@
 <main class="grid">
  <div class="col col-left">
   <!-- ── 1. 대상 + 시리얼 ─────────────────────────────── -->
-  <section class="card" id="sec-conn">
+  <section class="card usb-only" id="sec-conn">
     <h2><span class="step">1</span>대상 보드 · 시리얼 포트</h2>
     <div class="targets" id="targets">
       <label class="target">
@@ -72,7 +76,7 @@
   </section>
 
   <!-- ── 2. 펌웨어 읽기 ───────────────────────────────── -->
-  <section class="card drop" id="sec-fw">
+  <section class="card drop usb-only" id="sec-fw">
     <h2><span class="step">2</span>펌웨어 읽기</h2>
     <div class="row btns">
       <button id="btn-folder" title="idf.py build 결과 build/ 폴더 — flash_args 로 주소 자동 설정">build 폴더 열기</button>
@@ -96,7 +100,7 @@
   </section>
 
   <!-- ── 3. 업로드 ────────────────────────────────────── -->
-  <section class="card" id="sec-flash">
+  <section class="card usb-only" id="sec-flash">
     <h2><span class="step">3</span>업로드</h2>
     <div class="row opts">
       <label class="chk" title="업로드 전에 플래시 전체 지우기 (NVS 포함)"><input type="checkbox" id="opt-erase"> 먼저 전체 지우기</label>
@@ -129,6 +133,64 @@
       <div class="bar thin" title="전체 진행" style="margin-top:5px"><div id="p-total" class="fill alt"></div></div>
       <ol class="steps" id="p-steps"></ol>
     </div>
+  </section>
+
+  <!-- ── WiFi 1. P4 네트워크 주소 ─────────────────────── -->
+  <section class="card wifi-only" id="sec-wip">
+    <h2><span class="step">1</span>P4 네트워크 주소</h2>
+    <div id="w-noserver" class="warn inline hidden">
+      WiFi 업로드는 로컬 서버가 P4 로 대신 전송합니다 — 이 PC 에서 <code>node server.js --open</code> 으로 연 페이지에서만 동작합니다
+      (GitHub Pages(https)에서는 브라우저가 http 사설 IP 접속을 차단).
+    </div>
+    <div class="row">
+      <label>P4 IP <input id="w-ip" class="ip" placeholder="192.168.0.23" spellcheck="false"></label>
+      <button id="w-check" class="primary">연결 확인</button>
+      <button id="w-scan" title="이 PC 와 같은 /24 네트워크에서 P4 찾기 (약 5~10초)">네트워크 검색</button>
+      <span class="spacer"></span>
+      <span class="hint mono" id="w-net"></span>
+    </div>
+    <div id="w-found" class="found hidden"></div>
+    <dl class="chipinfo">
+      <dt>상태</dt><dd id="w-state">—</dd>
+      <dt>버전</dt><dd id="w-ver">—</dd>
+      <dt>빌드</dt><dd id="w-build" class="span3">—</dd>
+    </dl>
+    <p class="hint">P4 가 공유기(STA 모드)에 붙어 있고 이 PC 와 같은 네트워크여야 합니다. IP 는 LCD 부팅 로그·공유기 목록에서 확인하거나 [네트워크 검색]. 마지막 성공 IP 를 기억합니다.</p>
+  </section>
+
+  <!-- ── WiFi 2. 앱 펌웨어 ────────────────────────────── -->
+  <section class="card drop wifi-only" id="sec-wfw">
+    <h2><span class="step">2</span>앱 펌웨어 (.bin)</h2>
+    <div class="row">
+      <button id="w-pick">앱 .bin 선택</button>
+      <button id="w-from-list" title="USB 탭 펌웨어 목록에서 P4 앱 이미지를 가져옴">USB 목록의 앱 사용</button>
+      <input type="file" id="w-file" accept=".bin" hidden>
+      <span class="spacer"></span>
+      <button id="w-view" class="ghost" disabled title="파일 내용 hex 보기">👁 hex</button>
+    </div>
+    <dl class="chipinfo">
+      <dt>파일</dt><dd id="w-fname" class="span3">— (끌어다 놓기 가능)</dd>
+      <dt>앱</dt><dd id="w-fapp">—</dd>
+      <dt>크기</dt><dd id="w-fsize">—</dd>
+      <dt>검사</dt><dd id="w-fcheck" class="span3">—</dd>
+    </dl>
+    <p class="hint">WiFi 로는 <b>앱 이미지만</b> 갱신됩니다(비활성 OTA 슬롯에 기록 → 검증 → 전환). 부트로더·파티션 테이블 변경은 USB 로.</p>
+  </section>
+
+  <!-- ── WiFi 3. 업로드 ───────────────────────────────── -->
+  <section class="card wifi-only" id="sec-wup">
+    <h2><span class="step">3</span>WiFi 업로드</h2>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="w-wait" checked> 재부팅 후 새 버전 확인</label>
+      <span class="spacer"></span>
+      <button id="w-upload" class="primary big" disabled>WiFi 업로드 시작</button>
+    </div>
+    <div class="progress-box">
+      <div class="pline"><span id="w-stage">대기</span><span id="w-stat" class="stat"></span><span id="w-pct" class="mono">0%</span></div>
+      <div class="bar"><div id="w-bar" class="fill"></div></div>
+      <ol class="steps" id="w-steps"></ol>
+    </div>
+    <p class="hint">전송 중 머신 LCD 에 진행 팝업이 뜨고 완료 시 자동 재부팅합니다. 추출·온수 동작 중이면 머신이 거부합니다(409). 실패해도 기존 펌웨어는 그대로 유지됩니다.</p>
   </section>
 
  </div>

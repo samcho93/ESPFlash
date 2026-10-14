@@ -738,20 +738,245 @@ function init() {
     e.target.value = "";
   };
 
-  const drop = $("sec-fw");
-  ["dragenter", "dragover"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
-  ["dragleave", "drop"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) drop.classList.remove("over"); }));
+  const drops = [$("sec-fw"), $("sec-wfw")];
+  const dropOn = (on) => drops.forEach((d) => d.classList.toggle("over", on));
+  ["dragenter", "dragover"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dropOn(true); }));
+  ["dragleave", "drop"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) dropOn(false); }));
   document.addEventListener("drop", async (e) => {
     if (S.busy) return;
     const items = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
     const dir = items.find((i) => i.isDirectory);
+    if (isWifiMode()) {
+      // WiFi: build 폴더면 목록에 읽은 뒤 앱만 고르고, 파일이면 첫 .bin
+      if (dir) { await loadBuildFolder(entryGetter(dir), dir.name); wifiFromList(); return; }
+      const f = [...e.dataTransfer.files].find((x) => /\.bin$/i.test(x.name));
+      if (f) await setWifiFile(f);
+      return;
+    }
     if (dir) { await loadBuildFolder(entryGetter(dir), dir.name); return; }
     for (const f of e.dataTransfer.files) if (/\.bin$/i.test(f.name)) await addFile(f);
     renderFiles();
   });
 
+  wifiInit();
   renderPartitions();
   refreshButtons();
   log("ESPFlash 준비됨 — 대상 보드 선택 → 펌웨어 읽기 → 업로드", "i");
 }
+// ── WiFi 업로드 (P4 전용) ────────────────────────────────────────────────
+// 브라우저 → 로컬 server.js(/p4/*) → P4 http://<IP>/api/fw_ota. 펌웨어 쪽은 기존 OTA 라우트 그대로.
+const W = { file: null, data: null, info: null, server: false, busy: false };
+const LS_IP = "espflash.p4ip";
+const isWifiMode = () => document.body.dataset.mode === "wifi";
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+async function api(path, opt) {
+  const r = await fetch(path, opt);
+  let j = null;
+  try { j = await r.json(); } catch {}
+  if (!j) throw new Error(`서버 응답 오류 (HTTP ${r.status})`);
+  return j;
+}
+const WP = {
+  setSteps(names) {
+    $("w-steps").innerHTML = names.map((n, i) => `<li id="ws-${i}">${n}</li>`).join("");
+    $("w-bar").className = "fill"; this.bar(0);
+  },
+  step(i, st) { const li = $("ws-" + i); if (li) li.className = st; },
+  stage(t, stat = "") { $("w-stage").textContent = t; $("w-stat").textContent = stat; },
+  bar(f) { $("w-bar").style.width = (Math.min(1, f) * 100).toFixed(1) + "%"; $("w-pct").textContent = (Math.min(1, f) * 100).toFixed(0) + "%"; },
+  finish(ok) { $("w-bar").className = "fill " + (ok ? "done" : "fail"); if (ok) this.bar(1); },
+};
+
+function setMode(m) {
+  document.body.dataset.mode = m;
+  document.querySelectorAll(".mode").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  lsSet("espflash.mode", m);
+  if (m === "wifi") {
+    if (targetKey() !== "p4") {
+      const r = document.querySelector("input[name=target][value=p4]");
+      r.checked = true; r.dispatchEvent(new Event("change"));
+    }
+    if (!W.data) wifiFromList(true);
+  }
+}
+function wifiButtons() {
+  const b = W.busy || S.busy;
+  $("w-check").disabled = b || !W.server;
+  $("w-scan").disabled = b || !W.server;
+  $("w-upload").disabled = b || !W.server || !W.data || !W.info?.ok;
+  $("w-pick").disabled = $("w-from-list").disabled = b;
+  $("w-view").disabled = !W.data;
+}
+const wifiIp = () => $("w-ip").value.trim();
+
+async function wifiCheck(quiet = false) {
+  const ip = wifiIp();
+  if (!ip) { $("w-state").textContent = "IP 를 입력하세요"; return null; }
+  $("w-state").textContent = "확인 중…"; $("w-state").className = "";
+  let j;
+  try { j = await api(`/p4/info?ip=${encodeURIComponent(ip)}`); }
+  catch (e) { j = { ok: false, err: e.message }; }
+  W.info = j;
+  if (j.ok) {
+    $("w-state").textContent = `연결됨 · ${j.ip}`; $("w-state").className = "good";
+    $("w-ver").textContent = j.version; $("w-build").textContent = j.build || "—";
+    lsSet(LS_IP, ip);
+    if (!quiet) log(`P4 ${j.ip}: 펌웨어 ${j.version} (빌드 ${j.build})`, "o");
+  } else {
+    $("w-state").textContent = `응답 없음 — ${j.err}`; $("w-state").className = "bad";
+    $("w-ver").textContent = $("w-build").textContent = "—";
+    if (!quiet) log(`P4 ${ip} 연결 실패: ${j.err}`, "e");
+  }
+  wifiButtons();
+  return j;
+}
+async function wifiScan() {
+  W.busy = true; wifiButtons();
+  const box = $("w-found");
+  box.classList.remove("hidden");
+  box.innerHTML = `<span class="none">네트워크 검색 중… (최대 10초)</span>`;
+  try {
+    const j = await api("/p4/scan");
+    log(`검색 대역: ${j.prefixes.map((p) => p + ".0/24").join(", ") || "없음"} → P4 ${j.found.length}대`, j.found.length ? "o" : "w");
+    if (!j.found.length) {
+      box.innerHTML = `<span class="none">P4 를 찾지 못했습니다 — 전원·WiFi(STA) 연결과 PC 의 네트워크를 확인하세요.</span>`;
+    } else {
+      box.innerHTML = "";
+      for (const d of j.found) {
+        const b = document.createElement("button");
+        b.textContent = `${d.ip} · ${d.version}`;
+        b.title = `빌드 ${d.build}`;
+        b.onclick = () => { $("w-ip").value = d.ip; wifiCheck(); };
+        box.appendChild(b);
+      }
+      if (j.found.length === 1) { $("w-ip").value = j.found[0].ip; W.busy = false; await wifiCheck(); }
+    }
+  } catch (e) {
+    box.innerHTML = `<span class="none">검색 실패: ${esc(e.message)}</span>`;
+  } finally { W.busy = false; wifiButtons(); }
+}
+
+async function setWifiFile(file, data, path) {
+  data = data || new Uint8Array(await file.arrayBuffer());
+  const name = file?.name || path || "app.bin";
+  const info = analyze(data, name);
+  W.file = { name, path: path || name };
+  W.data = data;
+  $("w-fname").textContent = W.file.path;
+  $("w-fsize").textContent = fmtSize(data.length);
+  $("w-fapp").textContent = info.kind === "app" ? `${info.project} ${info.version}` : "—";
+  let ok = false, msg;
+  if (info.kind !== "app") msg = `앱 이미지가 아닙니다 (${info.text}) — 부트로더·파티션은 WiFi 로 쓸 수 없습니다`;
+  else if (info.chipId !== TARGETS.p4.imageChipId) msg = `칩 불일치: ${info.chip} 용 이미지 (P4 = esp32p4)`;
+  else { ok = true; msg = `✔ esp32p4 앱 · 빌드 ${info.date} · IDF ${info.idf}`; }
+  $("w-fcheck").textContent = msg; $("w-fcheck").className = ok ? "good" : "bad";
+  if (!ok) W.data = null;
+  log(`WiFi 펌웨어: ${W.file.path} (${fmtSize(data.length)}) — ${msg}`, ok ? "" : "e");
+  wifiButtons();
+}
+function wifiFromList(quiet = false) {
+  const app = S.files.find((f) => f.info.kind === "app" && f.info.chipId === TARGETS.p4.imageChipId);
+  if (!app) {
+    if (!quiet) log("USB 탭 펌웨어 목록에 P4 앱 이미지가 없습니다 — build 폴더를 먼저 열거나 .bin 을 선택하세요.", "w");
+    return;
+  }
+  setWifiFile(null, app.data, app.path);
+}
+
+async function wifiUpload() {
+  if (!W.data) return;
+  const info = await wifiCheck(true);
+  if (!info?.ok) { alert("P4 에 연결할 수 없습니다. IP 와 네트워크를 확인하세요."); return; }
+  const app = analyze(W.data, W.file.name);
+  if (!confirm(`P4 ${info.ip} 펌웨어를 WiFi 로 갱신합니다.\n\n현재: ${info.version} (${info.build})\n새 파일: ${app.project} v${app.version} · ${fmtSize(W.data.length)}\n\n완료되면 머신이 재부팅합니다. 계속할까요?`)) return;
+
+  const wait = $("w-wait").checked;
+  WP.setSteps(["P4 확인", "PC → 로컬 서버", "WiFi 전송 (OTA 슬롯 기록)", "P4 검증 · 부팅 슬롯 전환", ...(wait ? ["재부팅 · 새 버전 확인"] : [])]);
+  WP.step(0, "ok");
+  W.busy = true; wifiButtons();
+  const before = info.build;
+  const t0 = performance.now();
+  try {
+    WP.step(1, "run"); WP.stage("서버로 파일 전달…");
+    const j = await api(`/p4/ota?ip=${encodeURIComponent(wifiIp())}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: W.data,
+    });
+    if (!j.ok) throw new Error(j.err);
+    WP.step(1, "ok"); WP.step(2, "run");
+    log(`WiFi 업로드 시작 → ${info.ip} (${fmtSize(W.data.length)})`, "i");
+
+    let st;
+    for (;;) {
+      await sleep(300);
+      st = await api(`/p4/job?id=${j.job}`);
+      if (st.state === "sending") {
+        WP.bar((st.sent / st.total) * 0.97);
+        WP.stage("WiFi 전송 중…", rateText(st.sent, t0, st.total));
+      } else if (st.state === "waiting") {
+        WP.bar(0.98); WP.step(2, "ok"); WP.step(3, "run");
+        WP.stage("P4 이미지 검증 · 부팅 슬롯 전환…");
+      } else break;
+    }
+    if (st.state !== "done") {
+      throw new Error(st.status === 409 ? "머신 동작 중(추출·온수)이라 거부됨 — 동작이 끝난 뒤 다시 시도하세요" : st.err);
+    }
+    WP.step(2, "ok"); WP.step(3, "ok"); WP.bar(1);
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    log(`WiFi 전송 완료 (${sec}s) — P4 재부팅 중`, "o");
+
+    if (wait) {
+      WP.step(4, "run");
+      $("w-state").textContent = "재부팅 중…"; $("w-state").className = "";
+      const tEnd = Date.now() + 60000;
+      await sleep(4000);
+      let back = null;
+      while (Date.now() < tEnd) {
+        WP.stage("재부팅 대기…", `${Math.ceil((tEnd - Date.now()) / 1000)}s`);
+        const r = await api(`/p4/info?ip=${encodeURIComponent(wifiIp())}`).catch(() => null);
+        if (r?.ok) { back = r; break; }
+        await sleep(2000);
+      }
+      if (!back) throw new Error("재부팅 후 60초 안에 응답이 없습니다 — WiFi 재접속이 늦을 수 있으니 [연결 확인]으로 다시 확인하세요");
+      await wifiCheck(true);
+      const changed = back.build !== before;
+      WP.step(4, changed ? "ok" : "fail");
+      log(`재부팅 후 펌웨어: ${back.version} (빌드 ${back.build})${changed ? "" : " — ⚠ 빌드 시각이 그대로입니다(같은 파일이거나 롤백)"}`, changed ? "o" : "w");
+      WP.finish(true);
+      WP.stage("완료 ✔", `${back.version} · ${back.build}`);
+    } else {
+      WP.finish(true);
+      WP.stage("완료 ✔", `${sec}s · P4 재부팅`);
+    }
+  } catch (e) {
+    WP.finish(false);
+    document.querySelectorAll("#w-steps li.run").forEach((li) => (li.className = "fail"));
+    WP.stage("실패 ✕", e.message);
+    log("WiFi 업로드 실패: " + e.message, "e");
+  } finally { W.busy = false; wifiButtons(); }
+}
+
+async function wifiInit() {
+  document.querySelectorAll(".mode").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  $("w-ip").value = lsGet(LS_IP) || "";
+  $("w-ip").onkeydown = (e) => { if (e.key === "Enter") wifiCheck(); };
+  $("w-check").onclick = () => wifiCheck();
+  $("w-scan").onclick = wifiScan;
+  $("w-pick").onclick = () => $("w-file").click();
+  $("w-file").onchange = async (e) => { if (e.target.files[0]) await setWifiFile(e.target.files[0]); e.target.value = ""; };
+  $("w-from-list").onclick = () => wifiFromList();
+  $("w-view").onclick = () => W.data && showDump(W.data, 0, null, `WiFi 앱 ${W.file.name}`);
+  $("w-upload").onclick = wifiUpload;
+  try {
+    const j = await api("/p4/ping");
+    W.server = !!j.ok;
+    $("w-net").textContent = "이 PC: " + j.nets.map((n) => n.address).join(", ");
+  } catch { W.server = false; }
+  $("w-noserver").classList.toggle("hidden", W.server);
+  wifiButtons();
+  if (lsGet("espflash.mode") === "wifi") setMode("wifi");
+  if (W.server && wifiIp()) wifiCheck(true);
+}
+
 init();
