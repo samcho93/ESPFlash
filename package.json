@@ -1,7 +1,7 @@
 {
   "name": "espflash",
   "productName": "ESPFlash",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "KOREM 커피머신 P4/S3 펌웨어 업로더 (USB 시리얼 + P4 WiFi)",
   "author": "samcho93",
   "license": "UNLICENSED",

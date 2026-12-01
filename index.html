@@ -60,7 +60,15 @@
           <option>2000000</option>
         </select>
       </label>
+      <label title="자동: DTR/RTS 로 부트 모드 진입(기본) · 수동: BOOT 누른 채 RESET 후 연결 — 자동이 안 되는 PC/보드용">리셋
+        <select id="reset-mode">
+          <option value="default_reset" selected>자동</option>
+          <option value="no_reset">수동(BOOT 버튼)</option>
+          <option value="usb_reset">USB-JTAG(S3)</option>
+        </select>
+      </label>
       <label class="chk"><input type="checkbox" id="strict-chip" checked> 칩 불일치 차단</label>
+      <label class="chk" title="esptool 통신 상세 로그 — 연결 문제 진단용"><input type="checkbox" id="dbg-log"> 상세 로그</label>
       <span class="spacer"></span>
       <button id="btn-port" class="primary">포트 선택 · 연결</button>
       <button id="btn-disconnect" disabled title="EN(RST) 핀을 RTS 로 펄스해 보드 리셋 — 연결 중이면 연결도 해제">RST 리셋</button>
@@ -224,7 +232,7 @@
 
   <!-- ── 로그 ─────────────────────────────────────────── -->
   <section class="card" id="sec-log">
-    <h2>로그 <button id="btn-log-clear" class="ghost small">지우기</button></h2>
+    <h2>로그 <span class="spacer"></span><button id="btn-log-save" class="ghost small" title="로그를 .txt 로 저장(문제 보고용)">저장</button><button id="btn-log-clear" class="ghost small" style="margin-left:4px">지우기</button></h2>
     <pre id="log" class="log"></pre>
   </section>
  </div>

@@ -35,6 +35,7 @@ npm run dist            # dist/ESPFlash-<ver>-portable.exe + ESPFlash-<ver>-setu
 ```
 - `portable.exe`: 설치 없이 바로 실행(첫 실행 시 압축 해제로 몇 초 걸림).
 - `setup.exe`: 설치 경로 선택·바탕화면 바로가기.
+- 연결이 안 되면: [리셋] 을 "수동(BOOT 버튼)" 으로 바꾸고 BOOT 누른 채 RESET 후 연결. 다른 프로그램이 COM 포트를 쓰고 있지 않은지 확인. [상세 로그] 를 켜고 재시도 후 로그 [저장].
 - 코드 서명 없음 → 처음 실행 시 Windows SmartScreen "추가 정보 → 실행" 필요할 수 있음.
 
 ## WiFi 업로드 (P4 전용)

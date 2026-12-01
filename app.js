@@ -131,13 +131,61 @@ async function connect() {
   $("ci-port").textContent = vid ? `${vid}:${pid} ${USB_NAMES[vid] || ""}` : "(USB 정보 없음)";
 
   const baud = parseInt($("baud").value, 10);
-  S.transport = new Transport(S.port, false);
-  S.loader = new ESPLoader({ transport: S.transport, baudrate: baud, romBaudrate: 115200, terminal, debugLogging: false });
+  const mode = $("reset-mode").value;          // default_reset | usb_reset | no_reset(수동 BOOT)
+  const dbg = $("dbg-log").checked;
+  // 1차: 선택 속도(ROM 115200 → 스텁 후 고속 전환, 포트 재열기 포함)
+  // 2차: 115200 고정 — 고속 전환 시 포트를 다시 열면서 보드가 리셋되는 PC/드라이버 대응
+  const tries = [{ baud, rom: 115200 }];
+  if (baud !== 115200) tries.push({ baud: 115200, rom: 115200 });
   setBusy(true);
   P.stage("연결 중…", "부트로더 진입 · 스텁 업로드");
+  log(`환경: ${envText()} · 포트 ${$("ci-port").textContent} · 리셋 ${mode}`, "i");
+  if (mode === "no_reset") log("수동 모드: 보드의 BOOT 버튼을 누른 채 RESET 을 눌렀다 떼고, BOOT 를 뗀 상태에서 진행합니다.", "w");
+  let lastErr;
+  for (let t = 0; t < tries.length; t++) {
+    const { baud: b, rom } = tries[t];
+    S.transport = new Transport(S.port, dbg);
+    S.loader = new ESPLoader({ transport: S.transport, baudrate: b, romBaudrate: rom, terminal, debugLogging: dbg });
+    try {
+      log(t === 0 ? `연결 시도 (${b} bps)…` : `재시도: 속도 전환 없이 ${b} bps 고정…`, "i");
+      const desc = await S.loader.main(mode);
+      if (t > 0) log(`※ 이 PC 에서는 ${baud} bps 전환이 안 되어 ${b} bps 로 연결했습니다(업로드가 느릴 수 있음).`, "w");
+      return await finishConnect(desc);
+    } catch (e) {
+      lastErr = e;
+      log(`연결 실패(${t + 1}/${tries.length}): ${e?.message || e}`, "e");
+      await dropConnection();
+      if (isPortBusyError(e)) break;   // 포트 점유는 재시도해도 같다
+    }
+  }
+  explainConnectError(lastErr, mode);
+  P.stage("연결 실패", lastErr?.message || "");
+  setBusy(false);
+  return false;
+}
+function envText() {
+  const ua = navigator.userAgent;
+  const el = ua.match(/Electron\/([\d.]+)/), ch = ua.match(/Chrome\/([\d.]+)/);
+  return `${el ? "ESPFlash 앱(Electron " + el[1] + ")" : "브라우저"} · Chromium ${ch ? ch[1] : "?"} · ${navigator.platform}`;
+}
+const isPortBusyError = (e) => /failed to open|already open|access denied|InvalidStateError|NetworkError/i.test(`${e?.name} ${e?.message}`);
+function explainConnectError(e, mode) {
+  const m = `${e?.name || ""} ${e?.message || e}`;
+  if (isPortBusyError(e)) {
+    log("원인: COM 포트를 열 수 없습니다 — 다른 프로그램이 이 포트를 사용 중입니다.", "e");
+    log("  → 시리얼 모니터, idf.py monitor, VS Code(ESP-IDF/PlatformIO), Arduino IDE, 다른 ESPFlash 창 등을 닫고 다시 연결하세요.", "w");
+  } else if (/timeout|timed out|sync|failed to connect|invalid head|no serial data|wrong boot mode/i.test(m)) {
+    log("원인: 칩이 다운로드(부트) 모드로 들어가지 않았거나 응답이 없습니다.", "e");
+    if (mode !== "no_reset")
+      log("  → [리셋] 을 '수동(BOOT 버튼)' 으로 바꾸고, BOOT 를 누른 채 RESET 을 눌렀다 뗀 뒤 [포트 선택 · 연결] 을 누르세요.", "w");
+    log("  → 충전 전용 USB 케이블이 아닌지, USB 허브 대신 PC 에 직접 꽂았는지 확인하세요.", "w");
+    log("  → P4(CH343): 이 PC 에 WCH CH343 드라이버가 설치되어 있는지 확인(장치 관리자 'USB-SERIAL CH343').", "w");
+  } else {
+    log("※ BOOT 버튼을 누른 채 RESET 후 '수동' 모드로 다시 시도해 보세요. 계속 실패하면 [상세 로그] 를 켜고 재시도 후 로그를 저장해 보내 주세요.", "w");
+  }
+}
+async function finishConnect(desc) {
   try {
-    log(`연결 시도 (${baud} bps)…`, "i");
-    const desc = await S.loader.main("default_reset");
     S.chip = S.loader.chip.CHIP_NAME;
     const feat = await S.loader.chip.getChipFeatures(S.loader).catch(() => []);
     const mac = await S.loader.chip.readMac(S.loader).catch(() => "?");
@@ -152,8 +200,7 @@ async function connect() {
     P.stage("연결됨", desc);
     return true;
   } catch (e) {
-    log("연결 실패: " + (e?.message || e), "e");
-    log("※ 보드가 부트 모드 진입에 실패하면 BOOT 버튼을 누른 채 RESET 후 다시 시도하세요.", "w");
+    log("연결 후 칩 정보 읽기 실패: " + (e?.message || e), "e");
     await dropConnection();
     P.stage("연결 실패");
     return false;
@@ -712,6 +759,18 @@ function init() {
   $("btn-ptable").onclick = readPartitionTable;
   $("btn-dump-save").onclick = saveDump;
   $("btn-log-clear").onclick = () => ($("log").textContent = "");
+  $("btn-log-save").onclick = () => {
+    const ts = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 19);
+    const text = `ESPFlash 로그 ${new Date().toLocaleString()}
+${envText()}
+
+${$("log").innerText}`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    a.download = `espflash-log-${ts}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
   $("hex-prev").onclick = () => { S.hexPage--; renderHex(); };
   $("hex-next").onclick = () => { S.hexPage++; renderHex(); };
   $("hex-goto").onchange = (e) => {
