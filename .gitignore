@@ -3,3 +3,4 @@ node_modules/
 *.bin
 Thumbs.db
 .DS_Store
+dist/

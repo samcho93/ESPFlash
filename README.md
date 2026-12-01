@@ -23,6 +23,20 @@ GitHub Pages(저장소 Settings → Pages → `main` / root)로 게시하면 설
 | 3. 업로드 | 압축 전송, MD5 검증, 전체 지우기, flash mode/freq/size(기본 keep), 파일별·전체 진행 막대·속도·남은 시간·단계 목록, 완료 후 하드 리셋 |
 | 4. 메모리 덤프 | 장치 플래시 임의 영역 읽기(프리셋: 부트로더·파티션 테이블·장치 파티션), 파티션 테이블 파싱, hex 뷰어(4KB 페이지·주소 이동), `.bin` 저장. **업로드 후 리드백 비교** / 파일별 ⇄ 로 장치 내용과 바이트 비교(불일치 강조) |
 
+## 데스크톱 실행파일 (Electron)
+
+브라우저·Node 설치 없이 실행하는 Windows 앱. 같은 웹 UI 를 앱 내부 로컬 서버로 띄우므로
+**USB 업로드(Web Serial)와 P4 WiFi 업로드 모두 동작**한다. 시리얼 포트는 앱의 선택 창에서 고른다.
+
+```
+npm install
+npm start               # 개발 실행
+npm run dist            # dist/ESPFlash-<ver>-portable.exe + ESPFlash-<ver>-setup.exe
+```
+- `portable.exe`: 설치 없이 바로 실행(첫 실행 시 압축 해제로 몇 초 걸림).
+- `setup.exe`: 설치 경로 선택·바탕화면 바로가기.
+- 코드 서명 없음 → 처음 실행 시 Windows SmartScreen "추가 정보 → 실행" 필요할 수 있음.
+
 ## WiFi 업로드 (P4 전용)
 
 상단 **[WiFi 업로드]** 탭. P4 가 공유기(STA)에 붙어 있고 PC 와 같은 네트워크면 USB 없이 앱 펌웨어를 갱신한다.

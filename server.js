@@ -147,7 +147,7 @@ async function api(req, res, url) {
   json(res, 404, { ok: false, err: "unknown api" });
 }
 
-http.createServer((req, res) => {
+function handler(req, res) {
   const url = new URL(req.url, "http://x");
   if (url.pathname.startsWith("/p4/")) {
     api(req, res, url).catch((e) => json(res, 500, { ok: false, err: String(e?.message || e) }));
@@ -162,8 +162,22 @@ http.createServer((req, res) => {
     res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" });
     res.end(data);
   });
-}).listen(port, "127.0.0.1", () => {
-  const url = `http://localhost:${port}/`;
-  console.log(`ESPFlash: ${url}  (Chrome/Edge 에서 여세요)`);
-  if (args.includes("--open")) require("child_process").exec(`start "" "${url}"`);
-});
+}
+
+// Electron(main.js)에서도 같은 서버를 내부로 띄운다 — port 0 이면 빈 포트 자동 할당.
+function start(listenPort = port) {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer(handler);
+    srv.once("error", reject);
+    srv.listen(listenPort, "127.0.0.1", () => resolve({ server: srv, port: srv.address().port }));
+  });
+}
+module.exports = { start };
+
+if (require.main === module) {
+  start().then(({ port: p }) => {
+    const url = `http://localhost:${p}/`;
+    console.log(`ESPFlash: ${url}  (Chrome/Edge 에서 여세요)`);
+    if (args.includes("--open")) require("child_process").exec(`start "" "${url}"`);
+  });
+}

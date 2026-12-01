@@ -1,0 +1,47 @@
+{
+  "name": "espflash",
+  "productName": "ESPFlash",
+  "version": "1.0.0",
+  "description": "KOREM 커피머신 P4/S3 펌웨어 업로더 (USB 시리얼 + P4 WiFi)",
+  "author": "samcho93",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "serve": "node server.js --open",
+    "start": "electron .",
+    "dist": "electron-builder --win portable nsis --x64",
+    "dist:portable": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.korem.espflash",
+    "productName": "ESPFlash",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": [
+      "main.js",
+      "server.js",
+      "index.html",
+      "app.js",
+      "app.css",
+      "md5.js",
+      "vendor/**",
+      "build/icon.png"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-${version}-${arch}-${target}.${ext}"
+    },
+    "portable": { "artifactName": "${productName}-${version}-portable.exe" },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "ESPFlash",
+      "artifactName": "${productName}-${version}-setup.exe"
+    }
+  }
+}
